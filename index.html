@@ -1,276 +1,294 @@
-import React, { useState, useEffect } from 'react';
-import { Save, FolderOpen, Plus, Trash2, ChevronRight, Share2, RefreshCw } from 'lucide-react';
-import { initializeApp } from 'firebase/app';
-import { getFirestore, collection, doc, setDoc, onSnapshot } from 'firebase/firestore';
-import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tree Structure Editor</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, query, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-// --- Firebase Configuration ---
-const firebaseConfig = JSON.parse(__firebase_config);
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'tree-node-app';
+        // --- Config ---
+        const firebaseConfig = JSON.parse(window.__firebase_config || '{}');
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = window.__app_id || 'html-tree-app';
 
-const App = () => {
-  const [user, setUser] = useState(null);
-  const [treeData, setTreeData] = useState({
-    id: 'root',
-    text: 'スタート',
-    children: []
-  });
-  const [savedTrees, setSavedTrees] = useState([]);
-  const [currentTreeName, setCurrentTreeName] = useState('新規ツリー');
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [statusMessage, setStatusMessage] = useState('');
+        // --- State Management ---
+        let treeData = {
+            id: 'root',
+            text: 'スタート',
+            children: []
+        };
+        let user = null;
+        let currentTreeName = '新規ツリー';
 
-  // --- Auth Setup ---
-  useEffect(() => {
-    const initAuth = async () => {
-      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-        await signInWithCustomToken(auth, __initial_auth_token);
-      } else {
-        await signInAnonymously(auth);
-      }
-    };
-    initAuth();
-    const unsubscribe = onAuthStateChanged(auth, setUser);
-    return () => unsubscribe();
-  }, []);
+        // --- Auth Logic ---
+        async function initAuth() {
+            try {
+                if (window.__initial_auth_token) {
+                    await signInWithCustomToken(auth, window.__initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (e) {
+                console.error("Auth failed", e);
+            }
+        }
 
-  // --- Fetch Saved Trees ---
-  useEffect(() => {
-    if (!user) return;
-    const q = collection(db, 'artifacts', appId, 'users', user.uid, 'trees');
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const trees = [];
-      snapshot.forEach((doc) => {
-        trees.push({ id: doc.id, ...doc.data() });
-      });
-      setSavedTrees(trees);
-    }, (error) => {
-      console.error("Firestore Error:", error);
-    });
-    return () => unsubscribe();
-  }, [user]);
+        onAuthStateChanged(auth, (u) => {
+            user = u;
+            if (user) {
+                fetchSavedTrees();
+            }
+        });
 
-  // --- Tree Logic ---
-  const updateNode = (node, id, text) => {
-    if (node.id === id) return { ...node, text };
-    return {
-      ...node,
-      children: node.children.map(child => updateNode(child, id, text))
-    };
-  };
-
-  const addChildren = (node, id) => {
-    if (node.id === id) {
-      if (node.children.length > 0) return node;
-      return {
-        ...node,
-        children: [
-          { id: crypto.randomUUID(), text: '選択肢A', children: [] },
-          { id: crypto.randomUUID(), text: '選択肢B', children: [] }
-        ]
-      };
-    }
-    return {
-      ...node,
-      children: node.children.map(child => addChildren(child, id))
-    };
-  };
-
-  const deleteNodeChildren = (node, id) => {
-    if (node.id === id) return { ...node, children: [] };
-    return {
-      ...node,
-      children: node.children.map(child => deleteNodeChildren(child, id))
-    };
-  };
-
-  // --- Persistence ---
-  const saveTree = async () => {
-    if (!user) return;
-    try {
-      const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'trees', currentTreeName);
-      await setDoc(docRef, {
-        name: currentTreeName,
-        data: treeData,
-        updatedAt: new Date().toISOString()
-      });
-      setStatusMessage('保存しました！');
-      setTimeout(() => setStatusMessage(''), 3000);
-    } catch (e) {
-      setStatusMessage('保存に失敗しました');
-    }
-  };
-
-  const loadTree = (tree) => {
-    setTreeData(tree.data);
-    setCurrentTreeName(tree.name);
-    setIsModalOpen(false);
-  };
-
-  const createNew = () => {
-    setTreeData({ id: 'root', text: 'スタート', children: [] });
-    setCurrentTreeName('新規ツリー');
-  };
-
-  // --- Node Component ---
-  const TreeNode = ({ node }) => {
-    const hasChildren = node.children && node.children.length > 0;
-
-    return (
-      <div className="flex flex-col items-center flex-1 min-w-max px-4">
-        {/* Node Box */}
-        <div className="relative z-10 p-3 bg-white border-2 border-slate-200 rounded-lg shadow-sm hover:shadow-md transition-all group w-40">
-          <input
-            className="w-full text-center font-medium outline-none bg-transparent text-slate-700 text-sm"
-            value={node.text}
-            onChange={(e) => setTreeData(prev => updateNode(prev, node.id, e.target.value))}
-            placeholder="入力..."
-          />
-          
-          {/* Action Buttons */}
-          <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-20">
-            {!hasChildren ? (
-              <button 
-                onClick={() => setTreeData(prev => addChildren(prev, node.id))}
-                className="bg-blue-500 text-white p-1 rounded-full hover:bg-blue-600 shadow-md transition-colors"
-                title="分岐を追加"
-              >
-                <Plus size={14} />
-              </button>
-            ) : (
-              <button 
-                onClick={() => setTreeData(prev => deleteNodeChildren(prev, node.id))}
-                className="bg-red-400 text-white p-1 rounded-full hover:bg-red-500 shadow-md transition-colors"
-                title="分岐を削除"
-              >
-                <Trash2 size={14} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Connection Lines & Children */}
-        {hasChildren && (
-          <div className="relative w-full pt-12 flex justify-center">
-            {/* SVG Line Connections */}
-            <svg className="absolute top-0 left-0 w-full h-12 pointer-events-none overflow-visible">
-              {/* Vertical line from parent */}
-              <line x1="50%" y1="0" x2="50%" y2="20" stroke="#cbd5e1" strokeWidth="2" />
-              {/* Horizontal line to connect both children paths */}
-              <line x1="25%" y1="20" x2="75%" y2="20" stroke="#cbd5e1" strokeWidth="2" />
-              {/* Vertical lines to child nodes */}
-              <line x1="25%" y1="20" x2="25%" y2="48" stroke="#cbd5e1" strokeWidth="2" />
-              <line x1="75%" y1="20" x2="75%" y2="48" stroke="#cbd5e1" strokeWidth="2" />
-            </svg>
+        // --- Tree Logic ---
+        function renderTree(node, container) {
+            const nodeEl = document.createElement('div');
+            nodeEl.className = 'flex flex-col items-center flex-1 min-w-[160px] px-4';
             
-            <div className="flex w-full justify-around">
-              {node.children.map((child) => (
-                <TreeNode key={child.id} node={child} />
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  };
+            const hasChildren = node.children && node.children.length > 0;
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans">
-      {/* Navbar */}
-      <header className="bg-white border-b border-slate-200 p-4 sticky top-0 z-30 shadow-sm">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="bg-blue-600 p-2 rounded-lg text-white">
-              <Share2 size={20} />
-            </div>
-            <input 
-              className="text-lg font-bold border-b-2 border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-slate-50 outline-none transition-all px-2 py-1 rounded"
-              value={currentTreeName}
-              onChange={(e) => setCurrentTreeName(e.target.value)}
-              placeholder="ツリーの名前を入力..."
-            />
-          </div>
+            nodeEl.innerHTML = `
+                <div class="relative z-10 p-3 bg-white border-2 border-slate-200 rounded-lg shadow-sm hover:shadow-md transition-all group w-40">
+                    <input
+                        type="text"
+                        class="w-full text-center font-medium outline-none bg-transparent text-slate-700 text-sm node-input"
+                        value="${node.text}"
+                        data-id="${node.id}"
+                        placeholder="入力..."
+                    />
+                    <div class="absolute -bottom-3 left-1/2 -translate-x-1/2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-20">
+                        ${!hasChildren ? `
+                            <button class="bg-blue-500 text-white p-1 rounded-full hover:bg-blue-600 shadow-md add-btn" data-id="${node.id}">
+                                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                            </button>
+                        ` : `
+                            <button class="bg-red-400 text-white p-1 rounded-full hover:bg-red-500 shadow-md delete-btn" data-id="${node.id}">
+                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                            </button>
+                        `}
+                    </div>
+                </div>
+            `;
 
-          <div className="flex items-center gap-2">
-            <button 
-              onClick={createNew}
-              className="px-4 py-2 text-sm font-semibold bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-all"
-            >
-              新規作成
-            </button>
-            <button 
-              onClick={() => setIsModalOpen(true)}
-              className="px-4 py-2 text-sm font-semibold bg-white border border-slate-200 hover:bg-slate-50 rounded-lg flex items-center gap-2 transition-all"
-            >
-              <FolderOpen size={16} /> 開く
-            </button>
-            <button 
-              onClick={saveTree}
-              className="px-6 py-2 text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 rounded-lg flex items-center gap-2 shadow-sm transition-all"
-            >
-              <Save size={16} /> 保存する
-            </button>
-          </div>
+            if (hasChildren) {
+                const childrenWrapper = document.createElement('div');
+                childrenWrapper.className = 'relative w-full pt-12 flex justify-center';
+                
+                // SVG Connection
+                const svg = `
+                    <svg class="absolute top-0 left-0 w-full h-12 pointer-events-none overflow-visible">
+                        <line x1="50%" y1="0" x2="50%" y2="20" stroke="#cbd5e1" stroke-width="2" />
+                        <line x1="25%" y1="20" x2="75%" y2="20" stroke="#cbd5e1" stroke-width="2" />
+                        <line x1="25%" y1="20" x2="25%" y2="48" stroke="#cbd5e1" stroke-width="2" />
+                        <line x1="75%" y1="20" x2="75%" y2="48" stroke="#cbd5e1" stroke-width="2" />
+                    </svg>
+                    <div class="flex w-full justify-around children-container"></div>
+                `;
+                childrenWrapper.innerHTML = svg;
+                nodeEl.appendChild(childrenWrapper);
+                
+                const childContainer = childrenWrapper.querySelector('.children-container');
+                node.children.forEach(child => renderTree(child, childContainer));
+            }
+
+            container.appendChild(nodeEl);
+        }
+
+        function updateTreeUI() {
+            const container = document.getElementById('tree-root');
+            container.innerHTML = '';
+            renderTree(treeData, container);
+            lucide.createIcons();
+            attachListeners();
+        }
+
+        function findNode(root, id) {
+            if (root.id === id) return root;
+            for (let child of root.children) {
+                const found = findNode(child, id);
+                if (found) return found;
+            }
+            return null;
+        }
+
+        function attachListeners() {
+            document.querySelectorAll('.node-input').forEach(input => {
+                input.oninput = (e) => {
+                    const node = findNode(treeData, e.target.dataset.id);
+                    if (node) node.text = e.target.value;
+                };
+            });
+
+            document.querySelectorAll('.add-btn').forEach(btn => {
+                btn.onclick = () => {
+                    const node = findNode(treeData, btn.dataset.id);
+                    if (node) {
+                        node.children = [
+                            { id: crypto.randomUUID(), text: '選択肢A', children: [] },
+                            { id: crypto.randomUUID(), text: '選択肢B', children: [] }
+                        ];
+                        updateTreeUI();
+                    }
+                };
+            });
+
+            document.querySelectorAll('.delete-btn').forEach(btn => {
+                btn.onclick = () => {
+                    const node = findNode(treeData, btn.dataset.id);
+                    if (node) {
+                        node.children = [];
+                        updateTreeUI();
+                    }
+                };
+            });
+        }
+
+        // --- Persistence ---
+        async function saveTree() {
+            if (!user) return;
+            const name = document.getElementById('tree-name').value || '無題のツリー';
+            try {
+                const docRef = doc(db, 'artifacts', appId, 'users', user.uid, 'trees', name);
+                await setDoc(docRef, {
+                    name: name,
+                    data: treeData,
+                    updatedAt: new Date().toISOString()
+                });
+                showMessage('保存しました！');
+            } catch (e) {
+                console.error(e);
+                showMessage('エラーが発生しました');
+            }
+        }
+
+        function fetchSavedTrees() {
+            const q = collection(db, 'artifacts', appId, 'users', user.uid, 'trees');
+            onSnapshot(q, (snapshot) => {
+                const listEl = document.getElementById('saved-list');
+                listEl.innerHTML = '';
+                snapshot.forEach((doc) => {
+                    const item = doc.data();
+                    const btn = document.createElement('button');
+                    btn.className = 'w-full text-left p-4 hover:bg-blue-50 border border-slate-100 rounded-xl flex justify-between items-center group transition-all mb-2';
+                    btn.innerHTML = `
+                        <div>
+                            <div class="font-semibold text-slate-700">${item.name}</div>
+                            <div class="text-xs text-slate-400">${new Date(item.updatedAt).toLocaleString()}</div>
+                        </div>
+                        <i data-lucide="chevron-right" class="w-4 h-4 text-slate-300 group-hover:text-blue-600 transition-colors"></i>
+                    `;
+                    btn.onclick = () => {
+                        treeData = item.data;
+                        document.getElementById('tree-name').value = item.name;
+                        updateTreeUI();
+                        toggleModal(false);
+                    };
+                    listEl.appendChild(btn);
+                });
+                lucide.createIcons();
+            }, (err) => console.error(err));
+        }
+
+        function showMessage(text) {
+            const msg = document.getElementById('toast');
+            msg.innerText = text;
+            msg.classList.remove('hidden');
+            setTimeout(() => msg.classList.add('hidden'), 3000);
+        }
+
+        function toggleModal(show) {
+            document.getElementById('modal').classList.toggle('hidden', !show);
+        }
+
+        // --- Init ---
+        window.onload = () => {
+            initAuth();
+            updateTreeUI();
+            
+            document.getElementById('save-btn').onclick = saveTree;
+            document.getElementById('open-btn').onclick = () => toggleModal(true);
+            document.getElementById('close-modal').onclick = () => toggleModal(false);
+            document.getElementById('new-btn').onclick = () => {
+                treeData = { id: 'root', text: 'スタート', children: [] };
+                document.getElementById('tree-name').value = '新規ツリー';
+                updateTreeUI();
+            };
+            lucide.createIcons();
+        };
+    </script>
+    <style>
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col font-sans overflow-hidden">
+
+    <!-- Header -->
+    <header class="bg-white border-b border-slate-200 p-4 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="bg-blue-600 p-2 rounded-lg text-white">
+                    <i data-lucide="share-2" class="w-5 h-5"></i>
+                </div>
+                <input 
+                    id="tree-name"
+                    class="text-lg font-bold border-b-2 border-transparent hover:border-slate-300 focus:border-blue-500 focus:bg-slate-50 outline-none transition-all px-2 py-1 rounded"
+                    value="新規ツリー"
+                    placeholder="ツリーの名前..."
+                />
+            </div>
+
+            <div class="flex items-center gap-2">
+                <button id="new-btn" class="px-4 py-2 text-sm font-semibold bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-all">
+                    新規作成
+                </button>
+                <button id="open-btn" class="px-4 py-2 text-sm font-semibold bg-white border border-slate-200 hover:bg-slate-50 rounded-lg flex items-center gap-2 transition-all">
+                    <i data-lucide="folder-open" class="w-4 h-4"></i> 開く
+                </button>
+                <button id="save-btn" class="px-6 py-2 text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 rounded-lg flex items-center gap-2 shadow-sm transition-all">
+                    <i data-lucide="save" class="w-4 h-4"></i> 保存
+                </button>
+            </div>
         </div>
-      </header>
+    </header>
 
-      {/* Main Workspace */}
-      <main className="flex-1 overflow-auto p-8 flex justify-center items-start">
-        {statusMessage && (
-          <div className="fixed top-20 right-6 bg-slate-800 text-white px-4 py-2 rounded-lg shadow-lg z-50 animate-in fade-in slide-in-from-top-2">
-            {statusMessage}
-          </div>
-        )}
+    <!-- Workspace -->
+    <main class="flex-1 overflow-auto p-8 flex justify-center items-start custom-scrollbar">
+        <div id="toast" class="fixed top-20 right-6 bg-slate-800 text-white px-4 py-2 rounded-lg shadow-lg z-50 hidden animate-bounce">
+            メッセージ
+        </div>
         
-        <div className="inline-block pb-20">
-          <TreeNode node={treeData} />
+        <div id="tree-root" class="inline-block pb-20">
+            <!-- JS renders tree here -->
         </div>
-      </main>
+    </main>
 
-      {/* Instructions Footer */}
-      <footer className="bg-white/80 backdrop-blur-sm border-t border-slate-200 p-3 text-center text-xs text-slate-500 sticky bottom-0 z-20">
-        ホバーして <span className="text-blue-600 font-bold">＋</span> を押すと2つに分岐します。文字はクリックで直接編集できます。
-      </footer>
+    <!-- Footer -->
+    <footer class="bg-white/80 backdrop-blur-sm border-t border-slate-200 p-3 text-center text-xs text-slate-500 sticky bottom-0 z-20">
+        ホバーして <span class="text-blue-600 font-bold">＋</span> で分岐作成。テキストはクリックで編集可能です。
+    </footer>
 
-      {/* Load Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center">
-              <h3 className="font-bold text-slate-800">保存したツリーを開く</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600 text-2xl px-2">&times;</button>
+    <!-- Modal -->
+    <div id="modal" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+            <div class="p-5 border-b border-slate-100 flex justify-between items-center">
+                <h3 class="font-bold text-slate-800">保存したツリーを開く</h3>
+                <button id="close-modal" class="text-slate-400 hover:text-slate-600 text-2xl px-2">&times;</button>
             </div>
-            <div className="p-4 max-h-96 overflow-y-auto">
-              {savedTrees.length === 0 ? (
-                <div className="text-center py-10 text-slate-400">
-                  保存されたデータはありません
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {savedTrees.map(tree => (
-                    <button
-                      key={tree.id}
-                      onClick={() => loadTree(tree)}
-                      className="w-full text-left p-4 hover:bg-blue-50 border border-slate-100 rounded-xl flex justify-between items-center group transition-all"
-                    >
-                      <div>
-                        <div className="font-semibold text-slate-700">{tree.name}</div>
-                        <div className="text-xs text-slate-400">{new Date(tree.updatedAt).toLocaleString()}</div>
-                      </div>
-                      <ChevronRight size={18} className="text-slate-300 group-hover:text-blue-600 transition-colors" />
-                    </button>
-                  ))}
-                </div>
-              )}
+            <div id="saved-list" class="p-4 max-h-96 overflow-y-auto custom-scrollbar">
+                <!-- List items here -->
             </div>
-          </div>
         </div>
-      )}
     </div>
-  );
-};
 
-export default App;
+</body>
+</html>
